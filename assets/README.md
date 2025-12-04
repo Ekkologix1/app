@@ -31,3 +31,6 @@ Puedes usar herramientas como:
 
 Si no tienes las imágenes aún, la aplicación funcionará pero puede mostrar errores en la consola. Puedes desarrollar la app sin problemas y agregar las imágenes más tarde.
 
+
+
+

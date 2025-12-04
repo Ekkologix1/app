@@ -6,7 +6,7 @@ const RadarView = ({ data, currentAngle, currentDistance, width, height }) => {
   const centerX = width / 2;
   const centerY = height / 2;
   const radius = Math.min(width, height) / 2 - 20;
-  const maxDistance = 200; // Distancia máxima en cm
+  const maxDistance = 200; // Distancia máxima en cm (2 metros)
 
   // Convertir ángulo de grados a radianes
   const toRadians = (degrees) => (degrees * Math.PI) / 180;
@@ -168,4 +168,7 @@ const styles = StyleSheet.create({
 });
 
 export default RadarView;
+
+
+
 

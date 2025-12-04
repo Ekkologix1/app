@@ -17,16 +17,23 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.radar.arduino",
+      "buildNumber": "1",
       "infoPlist": {
-        "NSBluetoothAlwaysUsageDescription": "Esta app necesita Bluetooth para conectarse con el módulo Arduino del radar.",
-        "NSBluetoothPeripheralUsageDescription": "Esta app necesita Bluetooth para recibir datos del radar en tiempo real."
+        "NSLocalNetworkUsageDescription": "Esta app necesita acceso a la red local para conectarse con el Arduino vía WiFi.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
+      "package": "com.radar.arduino",
+      "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
-      }
+      },
+      "permissions": [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"

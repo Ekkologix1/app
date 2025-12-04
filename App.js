@@ -9,18 +9,19 @@ import {
   Alert,
   ActivityIndicator,
   Dimensions,
+  TextInput,
 } from 'react-native';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
-import BluetoothService from './utils/BluetoothService';
+import WiFiService from './utils/WiFiService';
 import RadarView from './components/RadarView';
 
 const { width } = Dimensions.get('window');
 
 export default function App() {
-  const [isScanning, setIsScanning] = useState(false);
-  const [devices, setDevices] = useState([]);
-  const [connectedDevice, setConnectedDevice] = useState(null);
+  const [ipAddress, setIpAddress] = useState('');
+  const [isConnecting, setIsConnecting] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
+  const [radarActive, setRadarActive] = useState(false);
   const [radarData, setRadarData] = useState([]);
   const [currentAngle, setCurrentAngle] = useState(0);
   const [currentDistance, setCurrentDistance] = useState(0);
@@ -43,74 +44,135 @@ export default function App() {
     return null;
   };
 
-  const scanForDevices = async () => {
-    try {
-      const isEnabled = await BluetoothService.isBluetoothEnabled();
-      if (!isEnabled) {
-        Alert.alert(
-          'Bluetooth Desactivado',
-          'Por favor activa Bluetooth en la configuración de tu dispositivo'
-        );
-        return;
-      }
-
-      setIsScanning(true);
-      setDevices([]);
-
-      const scannedDevices = await BluetoothService.scanForDevices();
-      setDevices(scannedDevices);
-      setIsScanning(false);
-
-      if (scannedDevices.length === 0) {
-        Alert.alert('Sin dispositivos', 'No se encontraron dispositivos Bluetooth');
-      }
-    } catch (error) {
-      console.error('Error scanning:', error);
-      Alert.alert('Error', 'No se pudo escanear dispositivos: ' + error.message);
-      setIsScanning(false);
+  const connectToArduino = async () => {
+    if (!ipAddress.trim()) {
+      Alert.alert('IP Requerida', 'Por favor ingresa la dirección IP del Arduino');
+      return;
     }
-  };
 
-  const connectToDevice = async (device) => {
     try {
+      setIsConnecting(true);
       setIsConnected(false);
-      const connection = await BluetoothService.connectToDevice(device.id);
-      setConnectedDevice(connection);
-      setIsConnected(true);
 
-      // Configurar callback para recibir datos
-      BluetoothService.setOnDataReceived((data) => {
-        const parsed = parseRadarData(data);
-        if (parsed) {
-          setCurrentAngle(parsed.angle);
-          setCurrentDistance(parsed.distance);
-          setRadarData(prev => {
-            const updated = [...prev, parsed];
-            return updated.slice(-100); // Mantener solo los últimos 100 puntos
-          });
+      const connected = await WiFiService.connect(ipAddress.trim(), 80);
+      
+      if (connected) {
+        setIsConnected(true);
+        
+        // Verificar estado inicial del radar
+        try {
+          const status = await WiFiService.getStatus();
+          setRadarActive(status === 'RADAR:ON');
+        } catch (error) {
+          console.error('Error obteniendo estado:', error);
         }
-      });
 
-      setIsReceiving(true);
+        // Configurar callback para recibir datos
+        WiFiService.setOnDataReceived((data) => {
+          const parsed = parseRadarData(data);
+          if (parsed) {
+            setCurrentAngle(parsed.angle);
+            setCurrentDistance(parsed.distance);
+            setRadarData(prev => {
+              const updated = [...prev, parsed];
+              return updated.slice(-100); // Mantener solo los últimos 100 puntos
+            });
+          }
+        });
+
+        Alert.alert('Conectado', 'Conexión exitosa con el Arduino');
+      } else {
+        Alert.alert('Error de Conexión', 'No se pudo conectar al Arduino. Verifica:\n- Que el Arduino esté encendido\n- Que estés en la misma red WiFi\n- Que la IP sea correcta');
+      }
     } catch (error) {
       console.error('Error connecting:', error);
-      Alert.alert('Error de Conexión', 'No se pudo conectar al dispositivo: ' + error.message);
+      Alert.alert('Error de Conexión', 'No se pudo conectar: ' + error.message);
       setIsConnected(false);
+    } finally {
+      setIsConnecting(false);
     }
   };
 
 
   const disconnect = async () => {
     try {
-      await BluetoothService.disconnect();
-      setConnectedDevice(null);
+      // Desactivar radar antes de desconectar
+      if (radarActive) {
+        await WiFiService.stopRadar();
+      }
+      WiFiService.disconnect();
       setIsConnected(false);
       setIsReceiving(false);
+      setRadarActive(false);
       setRadarData([]);
       setCurrentAngle(0);
       setCurrentDistance(0);
+      Alert.alert('Desconectado', 'Se desconectó del Arduino');
     } catch (error) {
       console.error('Error disconnecting:', error);
+    }
+  };
+
+  const startRadar = async () => {
+    try {
+      // Verificar conexión antes de intentar activar
+      const connectionStatus = WiFiService.getConnectionStatus();
+      if (!connectionStatus.isConnected) {
+        Alert.alert(
+          'Sin Conexión', 
+          'No hay conexión con el Arduino.\n\nPor favor, conéctate primero usando el botón "Conectar".'
+        );
+        return;
+      }
+
+      const response = await WiFiService.startRadar();
+      setRadarActive(true);
+      setIsReceiving(true);
+      Alert.alert('Radar Activado', 'El radar ha comenzado a escanear');
+    } catch (error) {
+      console.error('Error activando radar:', error);
+      
+      // Mensaje más amigable para el usuario
+      let errorMessage = error.message || 'Error desconocido';
+      
+      // Asegurar que el estado quede limpio
+      setRadarActive(false);
+      setIsReceiving(false);
+      
+      // Si el error indica que se perdió la conexión, actualizar el estado
+      if (errorMessage.includes('conexión se perdió') || errorMessage.includes('No hay conexión')) {
+        setIsConnected(false);
+        WiFiService.disconnect();
+      }
+      
+      Alert.alert(
+        'Error al Activar Radar', 
+        errorMessage + '\n\nSugerencias:\n• Verifica que el Arduino esté encendido\n• Verifica la conexión WiFi\n• Intenta desconectar y volver a conectar'
+      );
+    }
+  };
+
+  const stopRadar = async () => {
+    try {
+      // Detener el polling inmediatamente
+      setIsReceiving(false);
+      setRadarActive(false);
+      
+      // Enviar comando al Arduino para detener
+      await WiFiService.stopRadar();
+      
+      // Limpiar datos actuales opcional (comentado para mantener el mapa)
+      // setRadarData([]);
+      // setCurrentAngle(0);
+      // setCurrentDistance(0);
+      
+      Alert.alert('Radar Desactivado', 'El radar se ha detenido');
+    } catch (error) {
+      console.error('Error desactivando radar:', error);
+      // Aún así, actualizar el estado local
+      setRadarActive(false);
+      setIsReceiving(false);
+      Alert.alert('Radar Desactivado', 'El radar se ha detenido (puede haber un retraso en el Arduino)');
     }
   };
 
@@ -147,6 +209,13 @@ export default function App() {
               {isConnected ? 'Conectado' : 'Desconectado'}
             </Text>
           </View>
+          {isConnected && (
+            <View style={styles.statusRow}>
+              <Text style={styles.statusText}>
+                Radar: {radarActive ? '🟢 ACTIVO' : '🔴 INACTIVO'}
+              </Text>
+            </View>
+          )}
           {isReceiving && (
             <View style={styles.statusRow}>
               <ActivityIndicator size="small" color="#34C759" />
@@ -155,46 +224,68 @@ export default function App() {
           )}
         </View>
 
-        {/* Controles de Bluetooth */}
+        {/* Controles de WiFi */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Conexión Bluetooth</Text>
+          <Text style={styles.sectionTitle}>Conexión WiFi</Text>
+          <Text style={styles.infoText}>
+            Ingresa la IP del Arduino (la verás en el Monitor Serial)
+          </Text>
           
           {!isConnected ? (
             <>
+              <TextInput
+                style={styles.textInput}
+                placeholder="Ej: 192.168.1.100"
+                value={ipAddress}
+                onChangeText={setIpAddress}
+                keyboardType="default"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
               <TouchableOpacity
                 style={styles.button}
-                onPress={scanForDevices}
-                disabled={isScanning}
+                onPress={connectToArduino}
+                disabled={isConnecting || !ipAddress.trim()}
               >
-                {isScanning ? (
+                {isConnecting ? (
                   <ActivityIndicator color="#fff" />
                 ) : (
-                  <Text style={styles.buttonText}>🔍 Buscar Dispositivos</Text>
+                  <Text style={styles.buttonText}>📡 Conectar al Arduino</Text>
                 )}
               </TouchableOpacity>
-
-              {devices.length > 0 && (
-                <View style={styles.deviceList}>
-                  {devices.map((device) => (
-                    <TouchableOpacity
-                      key={device.id}
-                      style={styles.deviceItem}
-                      onPress={() => connectToDevice(device)}
-                    >
-                      <Text style={styles.deviceName}>{device.name || 'Dispositivo Desconocido'}</Text>
-                      <Text style={styles.deviceId}>{device.id}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
             </>
           ) : (
-            <TouchableOpacity
-              style={[styles.button, styles.disconnectButton]}
-              onPress={disconnect}
-            >
-              <Text style={styles.buttonText}>Desconectar</Text>
-            </TouchableOpacity>
+            <>
+              <View style={styles.connectedInfo}>
+                <Text style={styles.connectedText}>Conectado a: {ipAddress}</Text>
+              </View>
+              
+              {/* Controles del Radar */}
+              <View style={styles.radarControls}>
+                {!radarActive ? (
+                  <TouchableOpacity
+                    style={[styles.button, styles.startButton]}
+                    onPress={startRadar}
+                  >
+                    <Text style={styles.buttonText}>▶️ Activar Radar</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={[styles.button, styles.stopButton]}
+                    onPress={stopRadar}
+                  >
+                    <Text style={styles.buttonText}>⏹️ Detener Radar</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              
+              <TouchableOpacity
+                style={[styles.button, styles.disconnectButton]}
+                onPress={disconnect}
+              >
+                <Text style={styles.buttonText}>Desconectar</Text>
+              </TouchableOpacity>
+            </>
           )}
         </View>
 
@@ -406,5 +497,43 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginBottom: 15,
     textAlign: 'center',
+  },
+  infoText: {
+    color: '#888',
+    fontSize: 14,
+    marginBottom: 15,
+    textAlign: 'center',
+  },
+  textInput: {
+    borderWidth: 1,
+    borderColor: '#444',
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 16,
+    marginBottom: 15,
+    backgroundColor: '#2a2a2a',
+    color: '#fff',
+  },
+  connectedInfo: {
+    backgroundColor: '#2a2a2a',
+    padding: 15,
+    borderRadius: 8,
+    marginBottom: 15,
+    borderWidth: 1,
+    borderColor: '#34C759',
+  },
+  connectedText: {
+    color: '#34C759',
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  radarControls: {
+    marginBottom: 15,
+  },
+  startButton: {
+    backgroundColor: '#34C759',
+  },
+  stopButton: {
+    backgroundColor: '#ff9500',
   },
 });

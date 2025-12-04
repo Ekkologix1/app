@@ -152,3 +152,6 @@ long distance = measureDistanceFiltered(5);  // Promedia 5 muestras
 - [HC-SR04 Datasheet](https://components101.com/ultrasonic-sensor-working-pinout-datasheet)
 - [HC-05 Bluetooth Module](https://components101.com/wireless/hc-05-bluetooth-module-pinout-datasheet)
 
+
+
+

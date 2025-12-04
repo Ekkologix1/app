@@ -136,3 +136,6 @@ class BluetoothService {
 // Exportar instancia singleton
 export default new BluetoothService();
 
+
+
+

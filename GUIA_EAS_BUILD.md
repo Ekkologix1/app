@@ -185,3 +185,6 @@ eas build --profile development --platform ios --local
 - [Guía de Development Builds](https://docs.expo.dev/development/introduction/)
 - [AltStore - Instalación de apps](https://altstore.io)
 
+
+
+
