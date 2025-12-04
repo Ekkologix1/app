@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "Sistema de Radar",
+    "slug": "radar-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#007AFF"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.radar.arduino",
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "Esta app necesita Bluetooth para conectarse con el módulo Arduino del radar.",
+        "NSBluetoothPeripheralUsageDescription": "Esta app necesita Bluetooth para recibir datos del radar en tiempo real."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "f739c4c9-f2dd-403e-8abf-40888859350e"
+      }
+    },
+    "owner": "ekkologix123"
+  }
+}
