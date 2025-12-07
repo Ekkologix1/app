@@ -67,8 +67,9 @@ class WiFiService {
     }
     
     this.pollingActive = true;  // Marcar que el polling está activo
+    let consecutiveErrors = 0;  // Contador de errores consecutivos
 
-    // Polling cada 100ms (más espaciado para no bloquear otras peticiones)
+    // Polling cada 200ms (reducido para menos interrupciones al motor)
     this.pollingInterval = setInterval(async () => {
       // Verificar si el polling debe continuar
       if (!this.isConnected || !this.serverUrl || !this.pollingActive) {
@@ -78,7 +79,7 @@ class WiFiService {
       try {
         // Crear un AbortController para timeout rápido
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 500); // Timeout de 500ms
+        const timeoutId = setTimeout(() => controller.abort(), 1000); // Timeout aumentado a 1 segundo
         
         const response = await fetch(`${this.serverUrl}/radar`, {
           method: 'GET',
@@ -95,17 +96,22 @@ class WiFiService {
           if (this.onDataReceived && data) {
             this.onDataReceived(data.trim());
           }
+          consecutiveErrors = 0; // Resetear contador si hay éxito
         }
       } catch (error) {
-        // Ignorar errores normales de red silenciosamente
-        // Estos errores son comunes y no son críticos:
+        consecutiveErrors++;
+        
+        // Si hay muchos errores consecutivos (más de 10 = 1 segundo sin respuesta),
+        // puede ser que se perdió la conexión, pero no marcar como desconectado
+        // porque puede ser que el radar esté detenido
+        // Solo ignorar silenciosamente los errores normales
+        // Los errores son comunes cuando:
         // - El radar está detenido y no hay datos nuevos
         // - Hay problemas temporales de conexión WiFi
         // - El Arduino está procesando otro comando
         // - Timeout normal del AbortController
-        // No mostrar estos errores en consola para evitar spam
       }
-    }, 100); // Polling cada 100ms (menos frecuente para no bloquear)
+    }, 200); // Polling cada 200ms (reducido para menos interrupciones)
   }
   
   /**
@@ -155,30 +161,42 @@ class WiFiService {
   }
 
   /**
-   * Verificar que la conexión esté activa
+   * Verificar que la conexión esté activa (con reintentos)
    */
-  async verifyConnection() {
+  async verifyConnection(retries = 2) {
     if (!this.serverUrl) {
       return false;
     }
 
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3000);
-      
-      const response = await fetch(`${this.serverUrl}/status`, {
-        method: 'GET',
-        headers: {
-          'Accept': 'text/plain',
-        },
-        signal: controller.signal,
-      });
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 5000); // Timeout aumentado a 5 segundos
+        
+        const response = await fetch(`${this.serverUrl}/status`, {
+          method: 'GET',
+          headers: {
+            'Accept': 'text/plain',
+          },
+          signal: controller.signal,
+        });
 
-      clearTimeout(timeoutId);
-      return response.ok;
-    } catch (error) {
-      return false;
+        clearTimeout(timeoutId);
+        
+        if (response.ok) {
+          return true;
+        }
+      } catch (error) {
+        // Si es el último intento, retornar false
+        if (attempt === retries) {
+          return false;
+        }
+        // Esperar un poco antes de reintentar
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
     }
+    
+    return false;
   }
 
   /**
@@ -193,17 +211,12 @@ class WiFiService {
       throw new Error('No hay conexión con el Arduino');
     }
 
-    // Verificar que la conexión siga activa antes de intentar activar
-    const connectionOk = await this.verifyConnection();
-    if (!connectionOk) {
-      this.isConnected = false;
-      throw new Error('La conexión con el Arduino se perdió. Por favor, reconéctate.');
-    }
-
+    // Intentar activar directamente (más confiable que verificar primero)
+    // Si falla, entonces verificamos la conexión
     try {
       // Crear un AbortController para timeout
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5000); // Timeout de 5 segundos
+      const timeoutId = setTimeout(() => controller.abort(), 8000); // Timeout aumentado a 8 segundos
       
       const response = await fetch(`${this.serverUrl}/start`, {
         method: 'GET',
@@ -226,12 +239,54 @@ class WiFiService {
         throw new Error(`Error HTTP: ${response.status}`);
       }
     } catch (error) {
+      // Si falla, verificar la conexión con reintentos
+      const connectionOk = await this.verifyConnection(2);
+      
+      if (!connectionOk) {
+        this.isConnected = false;
+        throw new Error('La conexión con el Arduino se perdió. Por favor, reconéctate.');
+      }
+      
+      // Si la conexión está bien pero falló el comando, puede ser un problema temporal
       // Manejar diferentes tipos de errores con mensajes más claros
       if (error.name === 'AbortError') {
         throw new Error('Tiempo de espera agotado. El Arduino no respondió. Verifica:\n• Que el Arduino esté encendido\n• Que estén en la misma red WiFi\n• Que la IP sea correcta');
       } else if (error.message === 'Network request failed' || error.message.includes('Network')) {
-        this.isConnected = false; // Marcar como desconectado si hay error de red
-        throw new Error('Error de conexión. La conexión con el Arduino se perdió.\n\nPor favor, desconéctate y vuelve a conectar.');
+        // Solo marcar como desconectado si la verificación también falla
+        if (!connectionOk) {
+          this.isConnected = false;
+          throw new Error('Error de conexión. La conexión con el Arduino se perdió.\n\nPor favor, desconéctate y vuelve a conectar.');
+        } else {
+          // Conexión OK pero error temporal, reintentar una vez más
+          try {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            const retryController = new AbortController();
+            const retryTimeoutId = setTimeout(() => retryController.abort(), 8000);
+            
+            const retryResponse = await fetch(`${this.serverUrl}/start`, {
+              method: 'GET',
+              headers: {
+                'Accept': 'text/plain',
+              },
+              signal: retryController.signal,
+            });
+            
+            clearTimeout(retryTimeoutId);
+            
+            if (retryResponse.ok) {
+              const data = await retryResponse.text();
+              if (!this.pollingInterval) {
+                this.startPolling();
+              }
+              return data.trim();
+            } else {
+              throw new Error(`Error HTTP: ${retryResponse.status}`);
+            }
+          } catch (retryError) {
+            this.isConnected = false;
+            throw new Error('Error de conexión. La conexión con el Arduino se perdió.\n\nPor favor, desconéctate y vuelve a conectar.');
+          }
+        }
       } else {
         throw error;
       }
@@ -322,6 +377,43 @@ class WiFiService {
       isConnected: this.isConnected,
       serverUrl: this.serverUrl,
     };
+  }
+
+  /**
+   * Activar/desactivar modo estático del radar
+   * @param {boolean} enable - true para activar modo estático, false para desactivar
+   */
+  async setStaticMode(enable) {
+    if (!this.serverUrl) {
+      throw new Error('No hay servidor configurado');
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      
+      const response = await fetch(`${this.serverUrl}/static?enable=${enable ? 1 : 0}`, {
+        method: 'GET',
+        headers: {
+          'Accept': 'text/plain',
+        },
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      if (response.ok) {
+        const data = await response.text();
+        return data.trim();
+      } else {
+        throw new Error(`Error HTTP: ${response.status}`);
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        throw new Error('Tiempo de espera agotado al cambiar modo estático');
+      }
+      throw error;
+    }
   }
 }
 

@@ -19,8 +19,8 @@
 
 // ===== CONFIGURACIÓN WIFI =====
 // ⚠️ CAMBIA ESTOS VALORES CON LOS DE TU RED WIFI
-const char* ssid = "Gonzalo";        // Nombre de tu red WiFi
-const char* password = "Gonzalo2843"; // Contraseña de tu WiFi
+const char* ssid = "iPhone de Nicolas";        // Nombre de tu red WiFi
+const char* password = "noteentiendo"; // Contraseña de tu WiFi
 
 // Puerto del servidor web
 WiFiServer server(80);
@@ -39,6 +39,7 @@ int distance;
 
 // Variable de control
 bool radarActive = false;  // Control de encendido/apagado
+bool staticMode = false;   // Modo estático (no rota, solo mide en posición fija)
 
 // Crear objeto Servo
 Servo myServo;
@@ -118,7 +119,7 @@ int currentAngle = 0;
 int direction = 1;  // 1 = incrementar, -1 = decrementar
 const int minAngle = 0;
 const int maxAngle = 180;
-const int stepAngle = 2;  // Grados por paso
+const int stepAngle = 3;  // Grados por paso (3 para velocidad alta manteniendo fluidez)
 
 void loop() {
   // Manejar peticiones HTTP del cliente (SIEMPRE primero para mayor responsividad)
@@ -126,24 +127,10 @@ void loop() {
   
   // Solo escanear si el radar está activo
   if (radarActive) {
-    // Verificar ANTES de hacer cualquier operación
-    if (!radarActive) {
-      myServo.write(90);
-      currentAngle = 90;
-      Serial.println("RADAR:OFF");
-      return;
-    }
-    
-    // Mover el servo un paso
-    myServo.write(currentAngle);
-    
-    // Delay más corto para mayor responsividad
-    delay(20);  // Tiempo mínimo para que el servo se mueva
-    
-    // Verificar peticiones HTTP después del delay del servo
+    // Verificar peticiones HTTP PRIMERO para máxima responsividad al detener
     handleClient();
     
-    // Verificar si se detuvo mientras movía el servo
+    // Verificar si se detuvo (después de procesar HTTP)
     if (!radarActive) {
       myServo.write(90);
       currentAngle = 90;
@@ -151,58 +138,110 @@ void loop() {
       return;
     }
     
-    // Medir distancia (esta función puede tardar hasta 15ms)
-    distance = calculateDistance();
-    
-    // Verificar inmediatamente después de medir
-    handleClient();
-    
-    // Verificar si se detuvo durante la medición
-    if (!radarActive) {
-      myServo.write(90);
-      currentAngle = 90;
-      Serial.println("RADAR:OFF");
-      return;
-    }
-    
-    // Guardar último dato
-    lastAngle = currentAngle;
-    lastDistance = distance;
-    
-    // Enviar datos en formato: ángulo,distancia. (igual que tu código original)
-    Serial.print(currentAngle);
-    Serial.print(",");
-    Serial.print(distance);
-    Serial.print(".");
-    
-    // Actualizar ángulo para el siguiente paso
-    currentAngle += direction * stepAngle;
-    
-    // Cambiar dirección al llegar a los límites
-    if (currentAngle >= maxAngle) {
-      direction = -1;
-      currentAngle = maxAngle;
-      // Verificar si se debe detener
+    // Si está en modo estático, solo medir sin mover el servo
+    if (staticMode) {
+      // Asegurar que el servo esté en la posición actual
+      myServo.write(currentAngle);
+      delay(50);  // Pequeño delay para estabilizar medición
+      
+      // Medir distancia
+      distance = calculateDistance();
+      
+      // Verificar HTTP después de medir
       handleClient();
+      
+      // Verificar si se detuvo
       if (!radarActive) {
         myServo.write(90);
         currentAngle = 90;
         Serial.println("RADAR:OFF");
         return;
       }
-      delay(30);  // Pausa más corta
-    } else if (currentAngle <= minAngle) {
-      direction = 1;
-      currentAngle = minAngle;
-      // Verificar si se debe detener
+      
+      // Guardar último dato
+      lastAngle = currentAngle;
+      lastDistance = distance;
+      
+      // Enviar datos en formato: ángulo,distancia.
+      Serial.print(currentAngle);
+      Serial.print(",");
+      Serial.print(distance);
+      Serial.print(".");
+      
+      // En modo estático, no actualizar el ángulo, solo medir
+      delay(100);  // Delay entre mediciones en modo estático
+    } else {
+      // Modo normal: rotar y medir
+      // Mover el servo un paso
+      myServo.write(currentAngle);
+      
+      // Delay mínimo para movimiento rápido y fluido
+      delay(3);  // Delay muy corto para máxima velocidad
+      
+      // Verificar HTTP después del delay del servo (antes de medir)
       handleClient();
+      
+      // Verificar si se detuvo
       if (!radarActive) {
         myServo.write(90);
         currentAngle = 90;
         Serial.println("RADAR:OFF");
         return;
       }
-      delay(30);  // Pausa más corta
+      
+      // Medir distancia (optimizado para no causar pausas)
+      distance = calculateDistance();
+      
+      // Verificar HTTP después de medir
+      handleClient();
+      
+      // Verificar si se detuvo durante la medición
+      if (!radarActive) {
+        myServo.write(90);
+        currentAngle = 90;
+        Serial.println("RADAR:OFF");
+        return;
+      }
+      
+      // Guardar último dato
+      lastAngle = currentAngle;
+      lastDistance = distance;
+      
+      // Enviar datos en formato: ángulo,distancia. (igual que tu código original)
+      Serial.print(currentAngle);
+      Serial.print(",");
+      Serial.print(distance);
+      Serial.print(".");
+      
+      // Actualizar ángulo para el siguiente paso
+      currentAngle += direction * stepAngle;
+      
+      // Cambiar dirección al llegar a los límites (sin pausa para movimiento continuo)
+      if (currentAngle >= maxAngle) {
+        direction = -1;
+        currentAngle = maxAngle;
+        // Verificar HTTP y si se debe detener
+        handleClient();
+        if (!radarActive) {
+          myServo.write(90);
+          currentAngle = 90;
+          Serial.println("RADAR:OFF");
+          return;
+        }
+        // Sin delay para cambio de dirección fluido y continuo
+      } else if (currentAngle <= minAngle) {
+        direction = 1;
+        currentAngle = minAngle;
+        // Verificar HTTP y si se debe detener
+        handleClient();
+        if (!radarActive) {
+          myServo.write(90);
+          currentAngle = 90;
+          Serial.println("RADAR:OFF");
+          return;
+        }
+        // Sin delay para cambio de dirección fluido y continuo
+      }
     }
     
   } else {
@@ -223,10 +262,11 @@ void handleClient() {
   WiFiClient client = server.available();
   
   if (client) {
-    Serial.println("Cliente conectado");
+    // No imprimir para peticiones de polling (/radar) para reducir ruido en Serial
     String currentLine = "";
     String request = "";
     unsigned long timeout = millis() + 2000;  // Timeout de 2 segundos
+    bool isPollingRequest = false;  // Flag para detectar peticiones de polling
     
     while (client.connected() && (millis() < timeout)) {
       if (client.available()) {
@@ -238,6 +278,7 @@ void handleClient() {
           if (currentLine.length() == 0) {
             // Procesar la petición INMEDIATAMENTE
             if (request.indexOf("GET /stop") >= 0 || request.indexOf("GET /stop ") >= 0) {
+              Serial.println("Cliente conectado - STOP");
               // Desactivar radar INMEDIATAMENTE (procesar primero para respuesta rápida)
               radarActive = false;
               myServo.write(90);  // Volver al centro inmediatamente
@@ -254,6 +295,7 @@ void handleClient() {
             }
             else if (request.indexOf("GET /start") >= 0 || request.indexOf("GET /start ") >= 0) {
               // Activar radar
+              Serial.println("Cliente conectado - START");
               radarActive = true;
               currentAngle = 0;  // Empezar desde 0 grados
               direction = 1;     // Dirección inicial: incrementar
@@ -266,7 +308,8 @@ void handleClient() {
               Serial.println("RADAR:ON (vía HTTP)");
             }
             else if (request.indexOf("GET /radar") >= 0 || request.indexOf("GET /radar ") >= 0) {
-              // Obtener datos actuales
+              // Obtener datos actuales (petición de polling - procesar rápido y silenciosamente)
+              isPollingRequest = true;
               client.println("HTTP/1.1 200 OK");
               client.println("Content-Type: text/plain");
               client.println("Access-Control-Allow-Origin: *");
@@ -289,6 +332,36 @@ void handleClient() {
               } else {
                 client.println("RADAR:OFF");
               }
+            }
+            else if (request.indexOf("GET /static") >= 0) {
+              // Cambiar modo estático: GET /static?enable=1 o /static?enable=0
+              int enable = 0;
+              
+              // Extraer el valor de enable de la petición
+              int enableIndex = request.indexOf("enable=");
+              if (enableIndex >= 0) {
+                enableIndex += 7;  // Avanzar después de "enable="
+                String enableStr = "";
+                while (enableIndex < request.length() && isDigit(request[enableIndex])) {
+                  enableStr += request[enableIndex];
+                  enableIndex++;
+                }
+                enable = enableStr.toInt();
+                
+                // Aplicar modo estático
+                staticMode = (enable == 1);
+                
+                Serial.print("Modo estático: ");
+                Serial.println(staticMode ? "ACTIVADO" : "DESACTIVADO");
+              }
+              
+              client.println("HTTP/1.1 200 OK");
+              client.println("Content-Type: text/plain");
+              client.println("Access-Control-Allow-Origin: *");
+              client.println("Connection: close");
+              client.println();
+              client.print("STATIC:");
+              client.println(staticMode ? "ON" : "OFF");
             }
             else {
               // Petición no reconocida
@@ -313,13 +386,16 @@ void handleClient() {
     }
     
     client.stop();
-    Serial.println("Cliente desconectado");
+    // Solo imprimir mensajes de conexión/desconexión para peticiones importantes (no polling)
+    if (!isPollingRequest) {
+      Serial.println("Cliente desconectado");
+    }
   }
 }
 
 /**
  * Función para calcular distancia
- * Mejorada para detectar hasta 2 metros (200 cm) con mayor precisión
+ * Optimizada para velocidad manteniendo precisión
  */
 int calculateDistance() { 
   // Limpiar el pin trigger
@@ -331,8 +407,8 @@ int calculateDistance() {
   delayMicroseconds(10);
   digitalWrite(trigPin, LOW);
   
-  // Leer el tiempo de respuesta con timeout más largo para detectar hasta 2 metros
-  // Para 200 cm: tiempo máximo ≈ 11764 microsegundos, usamos 15000 para seguridad
+  // Leer el tiempo de respuesta con timeout para detectar hasta 2 metros
+  // Para 200 cm: tiempo máximo ≈ 11764 microsegundos, usamos 15000 para asegurar detección completa
   duration = pulseIn(echoPin, HIGH, 15000);
   
   // Si no hay respuesta (timeout), retornar 0

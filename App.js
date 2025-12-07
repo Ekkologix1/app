@@ -26,6 +26,7 @@ export default function App() {
   const [currentAngle, setCurrentAngle] = useState(0);
   const [currentDistance, setCurrentDistance] = useState(0);
   const [isReceiving, setIsReceiving] = useState(false);
+  const [staticMode, setStaticMode] = useState(false);  // Modo estático
 
   // Formato esperado del Arduino: "ANGLE,DISTANCE" (ej: "45,120")
   const parseRadarData = (data) => {
@@ -270,12 +271,33 @@ export default function App() {
                     <Text style={styles.buttonText}>▶️ Activar Radar</Text>
                   </TouchableOpacity>
                 ) : (
-                  <TouchableOpacity
-                    style={[styles.button, styles.stopButton]}
-                    onPress={stopRadar}
-                  >
-                    <Text style={styles.buttonText}>⏹️ Detener Radar</Text>
-                  </TouchableOpacity>
+                  <>
+                    <TouchableOpacity
+                      style={[styles.button, styles.stopButton]}
+                      onPress={stopRadar}
+                    >
+                      <Text style={styles.buttonText}>⏹️ Detener Radar</Text>
+                    </TouchableOpacity>
+                    
+                    {/* Botón Modo Estático */}
+                    <TouchableOpacity
+                      style={[styles.button, staticMode ? styles.staticButtonActive : styles.staticButton]}
+                      onPress={async () => {
+                        try {
+                          const newStaticMode = !staticMode;
+                          await WiFiService.setStaticMode(newStaticMode);
+                          setStaticMode(newStaticMode);
+                        } catch (error) {
+                          console.error('Error cambiando modo estático:', error);
+                          Alert.alert('Error', 'No se pudo cambiar el modo estático');
+                        }
+                      }}
+                    >
+                      <Text style={styles.buttonText}>
+                        {staticMode ? '🔒 Modo Estático: ON' : '🔄 Modo Estático: OFF'}
+                      </Text>
+                    </TouchableOpacity>
+                  </>
                 )}
               </View>
               
@@ -535,5 +557,13 @@ const styles = StyleSheet.create({
   },
   stopButton: {
     backgroundColor: '#ff9500',
+  },
+  staticButton: {
+    backgroundColor: '#5856D6',
+    marginTop: 10,
+  },
+  staticButtonActive: {
+    backgroundColor: '#34C759',
+    marginTop: 10,
   },
 });
